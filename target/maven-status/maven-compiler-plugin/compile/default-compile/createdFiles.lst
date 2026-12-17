@@ -38,6 +38,7 @@ com/example/usermanagementservice/client/response/KeycloakLockoutStatusResponse.
 com/example/usermanagementservice/domain/enums/YesNo.class
 com/example/usermanagementservice/client/model/RoleDto$RoleDtoBuilder.class
 com/example/usermanagementservice/mapper/UserMapper.class
+com/example/usermanagementservice/config/CacheConfig.class
 com/example/usermanagementservice/config/SystemConstant.class
 com/example/usermanagementservice/service/UserServiceImpl.class
 com/example/usermanagementservice/exception/response/ApiError$ApiErrorBuilder.class

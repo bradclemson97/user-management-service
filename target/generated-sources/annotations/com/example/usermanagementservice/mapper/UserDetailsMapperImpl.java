@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 
 @Generated(
     value = "org.mapstruct.ap.MappingProcessor",
-    comments = "version: 1.5.5.Final, compiler: javac, environment: Java 17.0.20.1 (Homebrew)"
+    comments = "version: 1.6.3, compiler: javac, environment: Java 17.0.20.1 (Eclipse Adoptium)"
 )
 @Component
 public class UserDetailsMapperImpl implements UserDetailsMapper {

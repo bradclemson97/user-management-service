@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 @Generated(
     value = "org.mapstruct.ap.MappingProcessor",
-    comments = "version: 1.5.5.Final, compiler: javac, environment: Java 17.0.20.1 (Homebrew)"
+    comments = "version: 1.6.3, compiler: javac, environment: Java 17.0.20.1 (Eclipse Adoptium)"
 )
 @Component
 public class UserMapperImpl implements UserMapper {
@@ -120,62 +120,34 @@ public class UserMapperImpl implements UserMapper {
     }
 
     private String userCurrentUserDetailsFirstName(User user) {
-        if ( user == null ) {
-            return null;
-        }
         UserDetails currentUserDetails = user.getCurrentUserDetails();
         if ( currentUserDetails == null ) {
             return null;
         }
-        String firstName = currentUserDetails.getFirstName();
-        if ( firstName == null ) {
-            return null;
-        }
-        return firstName;
+        return currentUserDetails.getFirstName();
     }
 
     private String userCurrentUserDetailsMiddleName(User user) {
-        if ( user == null ) {
-            return null;
-        }
         UserDetails currentUserDetails = user.getCurrentUserDetails();
         if ( currentUserDetails == null ) {
             return null;
         }
-        String middleName = currentUserDetails.getMiddleName();
-        if ( middleName == null ) {
-            return null;
-        }
-        return middleName;
+        return currentUserDetails.getMiddleName();
     }
 
     private String userCurrentUserDetailsLastName(User user) {
-        if ( user == null ) {
-            return null;
-        }
         UserDetails currentUserDetails = user.getCurrentUserDetails();
         if ( currentUserDetails == null ) {
             return null;
         }
-        String lastName = currentUserDetails.getLastName();
-        if ( lastName == null ) {
-            return null;
-        }
-        return lastName;
+        return currentUserDetails.getLastName();
     }
 
     private String userCurrentUserDetailsPrimaryEmail(User user) {
-        if ( user == null ) {
-            return null;
-        }
         UserDetails currentUserDetails = user.getCurrentUserDetails();
         if ( currentUserDetails == null ) {
             return null;
         }
-        String primaryEmail = currentUserDetails.getPrimaryEmail();
-        if ( primaryEmail == null ) {
-            return null;
-        }
-        return primaryEmail;
+        return currentUserDetails.getPrimaryEmail();
     }
 }
