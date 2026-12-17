@@ -26,9 +26,9 @@ This application is a role-based access control (RBAC) user management platform 
 | Service | Technology | Responsibility |
 |---|---|---|
 | `user-management-ui` | Node.js, Express, TypeScript | Server-side rendered GOV.UK interface |
-| `user-management-service` (UMS) | Spring Boot 3, Java 17 | User identity, profile, and account lifecycle |
-| `access-control-manager` (ACM) | Spring Boot 3, Java 17 | Roles, permissions, and capability enforcement |
-| `keycloak-manager` (KM) | Spring Boot 3, Java 17 | Keycloak admin API proxy and protocol mapper setup |
+| `user-management-service` (UMS) | Spring Boot 4, Java 17 | User identity, profile, and account lifecycle |
+| `access-control-manager` (ACM) | Spring Boot 4, Java 17 | Roles, permissions, and capability enforcement |
+| `keycloak-manager` (KM) | Spring Boot 4, Java 17 | Keycloak admin API proxy and protocol mapper setup |
 
 All four services share a single PostgreSQL instance split across two schemas (`user_management` and `access_control`) and a single Keycloak realm (`system`). Authentication is OIDC-based; authorisation is enforced by capability claims embedded directly in signed JWTs.
 

@@ -1,7 +1,7 @@
 # User Management Service
 
 ## 1. Overview
-The **User Management Service** is a core microservice built with **Spring Boot 3.2.5**. It serves as the primary entry point for managing user identity, profile details, and coordinating access control across the application ecosystem.
+The **User Management Service** is a core microservice built with **Spring Boot 4.1.3**. It serves as the primary entry point for managing user identity, profile details, and coordinating access control across the application ecosystem.
 
 This service is part of a distributed system and interacts directly with the following microservices:
 
@@ -16,7 +16,7 @@ The service manages two distinct responsibilities:
 
 ## 2. Technical Stack
 * **Java**: 17
-* **Framework**: Spring Boot 3.2.5
+* **Framework**: Spring Boot 4.1.3
 * **Database**: PostgreSQL (Hibernate 6.5.2.Final)
 * **Migration**: Flyway
 * **Communication**: Spring Cloud OpenFeign
@@ -80,7 +80,7 @@ docker compose up -d
 
 This starts:
 - **PostgreSQL 15** on `localhost:5432` — database `userdb`, credentials `postgres`/`password`
-- **Keycloak 24** on `localhost:9000` — admin credentials `admin`/`admin`
+- **Keycloak 26** on `localhost:9000` — admin credentials `admin`/`admin`
 - **keycloak-manager** on `localhost:8210` — creates protocol mappers in Keycloak on startup
 
 Wait for all three containers to report healthy before starting the service. You can check with:
@@ -246,6 +246,13 @@ The `keycloak-manager` service calls the Keycloak Admin REST API using the OAuth
 8. Change it to "Filter by clients"
 9. Now search for and assign **manage-users** and **manage-realm** — you'll see it listed under realm-management.
 
+**Allow the client to call the Admin REST API (Keycloak 26.8+):**
+
+10. Go to the **Client scopes** tab of the `system-manager-service` client > **Add client scope**.
+11. Select **kc-admin-api** and add it as **Default**.
+
+Keycloak 26.8 rejects Admin REST API calls (HTTP 401) unless the access token carries the admin API audience, which this scope adds. Without it, keycloak-manager logs `Failed to set up protocol mapper ... HTTP 401 Unauthorized` on startup and cannot create users.
+
 The service account for `system-manager-service` can now create and delete users in the `system` realm.
 
 **Alternatively, using `kcadm.sh`:**
@@ -277,6 +284,14 @@ docker exec keycloak /opt/keycloak/bin/kcadm.sh add-roles \
   --uusername service-account-system-manager-service \
   --cclientid realm-management \
   --rolename manage-realm
+
+# Keycloak 26.8+: add the kc-admin-api scope so tokens are accepted by the Admin REST API
+CID=$(docker exec keycloak /opt/keycloak/bin/kcadm.sh get clients -r system \
+  -q clientId=system-manager-service --fields id --format csv --noquotes)
+SID=$(docker exec keycloak /opt/keycloak/bin/kcadm.sh get client-scopes -r system \
+  --fields id,name --format csv --noquotes | grep ',kc-admin-api$' | cut -d, -f1)
+docker exec keycloak /opt/keycloak/bin/kcadm.sh update \
+  "clients/$CID/default-client-scopes/$SID" -r system
 ```
 
 ### 9.6 Create the `system-users` Group
