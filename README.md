@@ -15,14 +15,15 @@ The service manages two distinct responsibilities:
 2.  **Profile Management**: Maintaining detailed user information such as names and contact details.
 
 ## 2. Technical Stack
-* **Java**: 17
-* **Framework**: Spring Boot 4.1.3
-* **Database**: PostgreSQL (Hibernate 6.5.2.Final)
+* **Java**: 17 (compiled for Java 17; the Docker image runs it on a Java 21 JRE)
+* **Framework**: Spring Boot 4.1.3 (Spring Framework 7, Spring Security 7)
+* **Database**: PostgreSQL 15, Hibernate 7 (managed by Spring Boot)
 * **Migration**: Flyway
-* **Communication**: Spring Cloud OpenFeign
-* **Mapping**: MapStruct 1.5.5.Final
-* **Security**: Spring Security 6.2.2
-* **API Docs**: Springdoc OpenAPI (Swagger UI) 2.5.0
+* **Communication**: Spring Cloud OpenFeign (Spring Cloud 2025.1)
+* **Mapping**: MapStruct 1.6.3
+* **JSON**: Jackson 3
+* **API Docs**: springdoc OpenAPI (Swagger UI) 3.0.3
+* **Identity provider**: Keycloak 26.8
 
 ## 3. Data Architecture
 The service operates on the `user_management` schema, utilizing temporal tables for auditing and history tracking.
@@ -55,56 +56,107 @@ Configuration is primarily handled via `application.yml`.
 
 ## 6. Development & Build
 
-### Prerequisites
-* JDK 17
-* Docker (for PostgreSQL and Keycloak)
-* Maven (included wrapper)
+This section and [Section 9](#9-manual-setup-steps) take you from a clean machine to a working local system. Allow about 30 minutes the first time.
 
-To install Docker without Docker-Desktop:
+### Prerequisites
+
+| Tool | Version | Notes |
+|---|---|---|
+| JDK | 17 or later | e.g. `brew install openjdk@17` |
+| Maven | — | Not needed: each Java repo includes the Maven wrapper (`./mvnw`) |
+| Node.js | 24 LTS | For `user-management-ui` (e.g. `brew install node@24`) |
+| Docker + Compose v2 | — | Docker Desktop, or Colima (below) |
+| Git, OpenSSL | — | Preinstalled on macOS |
+
+To use Docker without Docker Desktop:
 ```bash
-brew install docker colima.
-colima start
-brew install docker-compose 
-mkdir -p ~/.docker/cli-plugins  
-ln -sfn $(brew --prefix)/opt/docker-compose/bin/docker-compose ~/.docker/cli-plugins/docker-compose
+brew install docker docker-compose docker-buildx colima
+mkdir -p ~/.docker/cli-plugins
+ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+ln -sfn "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" ~/.docker/cli-plugins/docker-buildx
+colima start --cpu 4 --memory 6
 ```
 
-### 6.1 Start Infrastructure
+> **Give the Docker VM at least 4 GB of memory.** Colima's default (2 GB) is not enough for PostgreSQL, Keycloak and keycloak-manager plus anything else you run in Docker: containers get killed with exit code 137. If Colima is already running, apply new limits with `colima stop && colima start --cpu 4 --memory 6`.
 
-Copy the local deployment `docker-compose.yml` from user-management-infra and place at the root of the `IdeaProjects` directory.
+### 6.1 Clone the repositories
+
+All five repositories must sit side by side in one folder: the Docker Compose files and the service builds refer to each other by relative path (`../keycloak-manager`, `../access-control-manager/security-library`).
 
 ```bash
-cd ~/IdeaProjects
+mkdir -p ~/IdeaProjects && cd ~/IdeaProjects
+for repo in user-management-infra user-management-service access-control-manager keycloak-manager user-management-ui; do
+  git clone https://github.com/bradclemson97/$repo.git
+done
+```
+
+### 6.2 Start the infrastructure
+
+Run Docker Compose from the `user-management-infra` folder (not from a copy of the file elsewhere, because it builds `../keycloak-manager`):
+
+```bash
+cd ~/IdeaProjects/user-management-infra
 docker compose up -d
 ```
 
 This starts:
-- **PostgreSQL 15** on `localhost:5432` — database `userdb`, credentials `postgres`/`password`
-- **Keycloak 26** on `localhost:9000` — admin credentials `admin`/`admin`
-- **keycloak-manager** on `localhost:8210` — creates protocol mappers in Keycloak on startup
+- **PostgreSQL 15** on `localhost:5432`: database `userdb`, credentials `postgres`/`password`
+- **Keycloak 26.8** on `localhost:9000`: admin console credentials `admin`/`admin`
+- **keycloak-manager** (`km`) on `localhost:8210`: built from `../keycloak-manager`
 
-Wait for all three containers to report healthy before starting the service. You can check with:
+Wait until all three report `healthy` (the first run builds the keycloak-manager image, which takes a few minutes):
 
 ```bash
 docker compose ps
 ```
 
-> **Note**: The `system` realm must be created manually in Keycloak before JWT validation will work. See [Section 9](#9-manual-setup-steps).
+> On this first start `docker logs km` shows `Failed to set up protocol mapper ... 404 Not Found`. That is expected: the `system` realm does not exist yet. You will restart `km` once Keycloak is configured in Section 9.
 
-### 6.2 Build & Run
+> **Local Keycloak keeps no data between containers.** It runs in development mode with an in-container database, so `docker compose down`, or anything that recreates the `keycloak` container, deletes the realm. Run `scripts/setup-local-keycloak.sh` again afterwards (Section 9). `docker compose stop`/`start` keeps the data.
 
-* **Build the project**:
-    ```bash
-    ./mvnw clean package
-    ```
-* **Run locally**:
-    ```bash
-    ./mvnw spring-boot:run
-    ```
-* **Stop running**:
-    ```bash
-    lsof -ti :8080 | xargs kill -9
-    ```
+### 6.3 Configure Keycloak
+
+Follow [Section 9](#9-manual-setup-steps). The quickest route is the setup script in 9.0.
+
+### 6.4 Build & run the Java services
+
+`security-library` (inside the `access-control-manager` repository) is not published to a Maven repository, so install it into your local Maven repository first. Both ACM and UMS depend on it; repeat this whenever the library changes.
+
+```bash
+cd ~/IdeaProjects/access-control-manager/security-library
+../mvnw install -DskipTests
+```
+
+Then start the services, each in its own terminal, **ACM first**:
+
+```bash
+# Terminal 1: Access Control Manager on :8130
+cd ~/IdeaProjects/access-control-manager && ./mvnw spring-boot:run
+
+# Terminal 2: User Management Service on :8080
+cd ~/IdeaProjects/user-management-service && ./mvnw spring-boot:run
+```
+
+On first start each service runs its Flyway migrations, creating the `access_control` and `user_management` schemas in `userdb`, including the superuser's records.
+
+Other useful commands:
+* **Build and run the tests**: `./mvnw clean verify`
+* **Stop a service running in the background**: `lsof -ti :8080 | xargs kill -9` (use `:8130` for ACM)
+
+### 6.5 Start the UI
+
+See [9.7](#97-configure-the-ui-environment) and [9.9](#99-start-the-ui), then log in as described in [10.0](#100-first-login-as-superuser).
+
+### 6.6 Building the Docker image
+
+The image build needs `security-library` from the `access-control-manager` repository, passed in as a named build context (this requires BuildKit, i.e. the `docker-buildx` plugin):
+
+```bash
+cd ~/IdeaProjects/user-management-service
+docker build --build-context security-library=../access-control-manager/security-library -t user-management-service .
+```
+
+`docker compose -f docker-compose.prod.yml build` in `user-management-infra` passes the context automatically.
 
 ## 7. API Documentation
 Detailed API endpoints and request/response models are available via Swagger UI once the service is running:
@@ -119,97 +171,67 @@ User Creation Process Visualisation
 
 ## 9. Manual Setup Steps
 
-These steps must be completed once after the services are first started. They cannot be automated because they depend on runtime state in Keycloak and external configuration.
+These steps configure Keycloak once after it is first started (and again whenever the local Keycloak container is recreated, see 6.2).
 
-### 9.1 Create the Keycloak Realm
+### 9.0 Quick path: setup script (local development)
 
-Before any authentication can work, the `system` realm must exist in Keycloak.
+From the infra repository, with the local Docker Compose stack running:
+
+```bash
+cd ~/IdeaProjects/user-management-infra
+./scripts/setup-local-keycloak.sh
+docker restart km
+```
+
+The script performs every Keycloak step in 9.1–9.6 and 9.8 with the local defaults (and is safe to re-run). At the end it prints:
+- the `KEYCLOAK_CLIENT_SECRET` value to put in `user-management-ui/.env` (9.7)
+- the temporary password for `superuser@system.local` (10.0)
+
+After `docker restart km`, `docker logs km` should show `Created protocol mapper 'capabilities'` and `'systemRoles'` (or `already exists`). Then continue with [6.4](#64-build--run-the-java-services), [9.7](#97-configure-the-ui-environment) and [9.9](#99-start-the-ui).
+
+The sections below describe the same configuration step by step: use them for production (with `https://app.bradleyclemson.com` instead of `http://localhost:3000`) or to understand what the script does.
+
+### 9.1 Create the Keycloak realm and keep custom user attributes
 
 1. Navigate to `http://localhost:9000` and sign in as `admin` / `admin`.
 2. Click the realm dropdown (top-left) and select **Create realm**.
 3. Set **Realm name** to `system` and click **Create**.
+4. Go to **Realm settings** > **General** and set **Unmanaged attributes** to **Only administrators can write**. Save.
 
-### 9.2 Bootstrap the Superuser in Keycloak
+Step 4 matters. The application stores `systemUserId`, `capabilities` and `systemRoles` as Keycloak user attributes, and Keycloak 24+ silently discards attributes that are not declared in the realm's user profile. If this is left at **Disabled**, `systemUserId` never reaches the JWT and every API call returns 401. Do not choose **Enabled**: that lets users edit their own `capabilities` in the account console, and those values are copied into their access token.
 
-The Flyway migrations automatically create the superuser record in both the `user_management` and `access_control` databases with the fixed UUID `a0000000-0000-0000-0000-000000000001`. However, the matching Keycloak account must be created manually.
+### 9.2 Create the Keycloak manager service client
 
-**Option A — via the Keycloak Manager API (local development)**
+The `keycloak-manager` service calls the Keycloak Admin REST API using the OAuth2 client credentials grant.
 
-Call the Keycloak Manager's create-user endpoint, passing the pre-assigned system user ID so that all three systems share the same identity:
+1. Go to **Clients** > **Create client** and set **Client ID** to `system-manager-service`.
+2. Set **Client authentication** to **On** (confidential). Disable **Standard flow** and **Direct access grants**; enable **Service accounts roles**.
+3. Save, then on the **Credentials** tab set the **Client secret** to the value keycloak-manager uses:
+   - **Local:** `gFdj5TMLFvvscCs5tVoFH6HrhjWrOAZE`. This development-only default is set in `user-management-infra/docker-compose.yml` and `keycloak-manager/src/main/resources/application.yml`.
+   - **Production:** let Keycloak generate one and put it in `KEYCLOAK_MANAGER_SECRET` in `.env.prod`.
+4. On the **Service accounts roles** tab, click **Assign role**, change the filter to **Filter by clients**, and assign these `realm-management` roles: **manage-users**, **manage-realm** and **manage-clients**. keycloak-manager needs **manage-clients** to create its protocol mappers; without it, startup logs `HTTP 403 Forbidden`.
+5. On the **Client scopes** tab, click **Add client scope**, select **kc-admin-api** and add it as **Default**. Keycloak 26.8 rejects Admin REST API calls (HTTP 401) unless the token carries the admin API audience, which this scope adds.
+6. Restart keycloak-manager (`docker restart km`) and check that `docker logs km` shows the `capabilities` and `systemRoles` protocol mappers being created, with no 401 or 403 errors.
 
-```
-POST http://localhost:8210/v1/user
-Content-Type: application/json
+### 9.3 Create the `system-users` group
 
-{
-  "systemUserId": "a0000000-0000-0000-0000-000000000001",
-  "email": "superuser@system.local",
-  "firstName": "Super",
-  "lastName": "User"
-}
-```
+All users created through the application are added to the `system-users` group, which must exist before the first user is created: go to **Groups** > **Create group**, name it `system-users`, and click **Create**.
 
-The response contains a generated temporary passphrase — save this, it is the superuser's initial login credential.
+### 9.4 Register the UI client
 
-> **Production deployment:** The `keycloak-manager` service is not exposed outside the Docker network and its API requires a Bearer token, so Option A cannot be used directly. Instead, SSH into the server and create the user directly via kcadm.sh:
->
-> ```bash
-> # SSH into the production server
-> ssh <user>@app.bradleyclemson.com
->
-> # Authenticate kcadm (credentials are in user-management-infra/.env.prod)
-> docker exec keycloak /opt/keycloak/bin/kcadm.sh config credentials \
->   --server http://localhost:8080 --realm master \
->   --user <KEYCLOAK_ADMIN> --password <KEYCLOAK_ADMIN_PASSWORD>
->
-> # Create the superuser with the pre-assigned system user ID
-> docker exec keycloak /opt/keycloak/bin/kcadm.sh create users -r system \
->   -s username=superuser@system.local \
->   -s email=superuser@system.local \
->   -s firstName=Super \
->   -s lastName=User \
->   -s enabled=true \
->   -s 'attributes.systemUserId=["a0000000-0000-0000-0000-000000000001"]'
->
-> # Set a temporary password (note it down for first login)
-> docker exec keycloak /opt/keycloak/bin/kcadm.sh set-password -r system \
->   --username superuser@system.local \
->   --new-password <choose-a-temporary-password> \
->   --temporary
-> ```
+1. Go to **Clients** > **Create client** and set **Client ID** to `user-management-ui`.
+2. Enable **Client authentication** (confidential client) and keep **Standard flow** enabled.
+3. Set **Valid redirect URIs** to `http://localhost:3000/auth/callback`, **Valid post logout redirect URIs** to `http://localhost:3000`, and **Web origins** to `http://localhost:3000`.
+4. Save, then copy the **Client secret** from the **Credentials** tab (you need it in 9.7).
 
-**Option B — via the Keycloak Admin Console**
+> **Production:** replace every `http://localhost:3000` with `https://app.bradleyclemson.com`. The admin console is at `https://app.bradleyclemson.com/admin`.
 
-1. Navigate to `http://localhost:9000` and sign in as the Keycloak admin (`admin` / `admin`)
-2. Select the correct realm (e.g. `system`).
-3. Add systemUserId as an attribute in Realm Settings > User Profile, save display name as `${systemUserId}`.
-4. Go to **Users** > **Add user**.
-5. Set **Username** to `superuser@system.local`, **Email** to `superuser@system.local`, **First name** to `Super`, **Last name** to `User`.
-6. Set the attribute **systemUserId** to `a0000000-0000-0000-0000-000000000001`. This must match the claim the security library reads (configured via `access-control.security.system-user-id-claim`).
-7. Under the **Credentials** tab, set a temporary password (e.g. `admin` and note it down.
+### 9.5 Add the `systemUserId` protocol mapper to the UI client
 
-### 9.3 Register the UI Client in Keycloak
+The UI's tokens must carry `systemUserId` as a claim so UMS and ACM can identify the user.
 
-The `user-management-ui` requires an OIDC client registered in Keycloak before it can authenticate users.
-
-1. In the Keycloak Admin Console, go to **Clients** > **Create client**.
-2. Set **Client ID** to `user-management-ui`.
-3. Enable **Client authentication** (confidential client).
-4. Under **Valid redirect URIs**, add `http://localhost:3000/auth/callback`.
-5. Under **Valid post logout redirect URIs**, add `http://localhost:3000`.
-6. Under **Web origins**, add `http://localhost:3000`.
-7. Save, then go to the **Credentials** tab and copy the **Client secret**.
-
-> **Production deployment:** Replace every `http://localhost:3000` URI above with `https://app.bradleyclemson.com` (i.e. redirect URI becomes `https://app.bradleyclemson.com/auth/callback`, post-logout URI becomes `https://app.bradleyclemson.com`). The Keycloak Admin Console is accessible at `https://app.bradleyclemson.com/admin`.
-
-### 9.4 Add the `systemUserId` Protocol Mapper to the UI Client
-
-The `user-management-ui` client must include the `systemUserId` user attribute as a claim in its JWTs so the security library can look up the authenticated user in ACM.
-
-1. In the Keycloak Admin Console, go to **Clients** and open `user-management-ui`.
-2. Go to the **Client scopes** tab and click the dedicated scope (e.g. `user-management-ui-dedicated`).
-3. Click **Add mapper** > **By configuration** > **User Attribute**.
-4. Fill in the fields:
+1. Open the `user-management-ui` client > **Client scopes** tab > `user-management-ui-dedicated`.
+2. Click **Add mapper** > **By configuration** > **User Attribute**, and fill in:
 
 | Field | Value |
 |---|---|
@@ -217,126 +239,59 @@ The `user-management-ui` client must include the `systemUserId` user attribute a
 | User Attribute | `systemUserId` |
 | Token Claim Name | `systemUserId` |
 | Claim JSON Type | `String` |
-| Add to ID token | On |
-| Add to access token | On |
-| Add to userinfo | On |
+| Add to ID token / access token / userinfo | On |
 
-5. Click **Save**.
+3. Click **Save**.
 
-After saving, newly issued JWTs from this client will contain `"systemUserId": "<uuid>"` as a top-level claim.
+> **`capabilities` and `systemRoles` mappers are created automatically** by keycloak-manager on startup (see 9.2 step 6). They embed the user's permissions in the JWT so services don't need a per-request call to ACM.
 
-> **`capabilities` and `systemRoles` mappers are created automatically.** When `keycloak-manager` starts, its `RealmSetupService` registers realm-level `oidc-usermodel-attribute-mapper` entries for `capabilities` and `systemRoles` in Keycloak. These embed the user's assigned permissions directly into the JWT so downstream services no longer need a per-request call to ACM. You do not need to add these mappers manually — verify they were registered by checking `docker logs km` on first boot.
+### 9.6 Bootstrap the superuser
 
-### 9.5 Register the Keycloak Manager Service Client
-
-The `keycloak-manager` service calls the Keycloak Admin REST API using the OAuth2 client credentials grant. You must register its service account client and grant it permission to manage users.
-
-**Create the client:**
-
-1. In the Keycloak Admin Console, go to **Clients** > **Create client**.
-2. Set **Client ID** to `system-manager-service`.
-3. Set **Client authentication** to **On** (confidential).
-4. Disable **Standard flow** and **Direct access grants** — only **Service accounts roles** is needed.
-5. Save, then go to the **Credentials** tab and note (or set) the **Client secret**. The default configured value is `pdjofnwondhwinskwe`; update `KEYCLOAK_MANAGER_SECRET` in keycloak-manager's environment if you use a different value.
-
-**Grant the service account admin permissions:**
-
-6. Go to the **Service accounts roles** tab of the `system-manager-service` client. 
-7. Look for the filter dropdown at the top-left of the dialog — it will say "Filter by realm roles"
-8. Change it to "Filter by clients"
-9. Now search for and assign **manage-users** and **manage-realm** — you'll see it listed under realm-management.
-
-**Allow the client to call the Admin REST API (Keycloak 26.8+):**
-
-10. Go to the **Client scopes** tab of the `system-manager-service` client > **Add client scope**.
-11. Select **kc-admin-api** and add it as **Default**.
-
-Keycloak 26.8 rejects Admin REST API calls (HTTP 401) unless the access token carries the admin API audience, which this scope adds. Without it, keycloak-manager logs `Failed to set up protocol mapper ... HTTP 401 Unauthorized` on startup and cannot create users.
-
-The service account for `system-manager-service` can now create and delete users in the `system` realm.
-
-**Alternatively, using `kcadm.sh`:**
+The Flyway migrations create the superuser's records in UMS and ACM with the fixed ID `a0000000-0000-0000-0000-000000000001`, with every role assigned. Create the matching Keycloak account (via `kcadm.sh`, or the admin console as described below):
 
 ```bash
-# Create the client
 docker exec keycloak /opt/keycloak/bin/kcadm.sh config credentials \
   --server http://localhost:8080 --realm master --user admin --password admin
 
-docker exec keycloak /opt/keycloak/bin/kcadm.sh create clients -r system \
-  -s clientId=system-manager-service \
-  -s enabled=true \
-  -s clientAuthenticatorType=client-secret \
-  -s secret=pdjofnwondhwinskwe \
-  -s serviceAccountsEnabled=true \
-  -s publicClient=false \
-  -s standardFlowEnabled=false \
-  -s directAccessGrantsEnabled=false
+docker exec keycloak /opt/keycloak/bin/kcadm.sh create users -r system \
+  -s username=superuser@system.local -s email=superuser@system.local \
+  -s firstName=Super -s lastName=User -s enabled=true -s emailVerified=true \
+  -s 'attributes.systemUserId=["a0000000-0000-0000-0000-000000000001"]'
 
-# Grant manage-users and manage-realm to the service account
-docker exec keycloak /opt/keycloak/bin/kcadm.sh add-roles \
-  -r system \
-  --uusername service-account-system-manager-service \
-  --cclientid realm-management \
-  --rolename manage-users
-
-docker exec keycloak /opt/keycloak/bin/kcadm.sh add-roles \
-  -r system \
-  --uusername service-account-system-manager-service \
-  --cclientid realm-management \
-  --rolename manage-realm
-
-# Keycloak 26.8+: add the kc-admin-api scope so tokens are accepted by the Admin REST API
-CID=$(docker exec keycloak /opt/keycloak/bin/kcadm.sh get clients -r system \
-  -q clientId=system-manager-service --fields id --format csv --noquotes)
-SID=$(docker exec keycloak /opt/keycloak/bin/kcadm.sh get client-scopes -r system \
-  --fields id,name --format csv --noquotes | grep ',kc-admin-api$' | cut -d, -f1)
-docker exec keycloak /opt/keycloak/bin/kcadm.sh update \
-  "clients/$CID/default-client-scopes/$SID" -r system
+docker exec keycloak /opt/keycloak/bin/kcadm.sh set-password -r system \
+  --username superuser@system.local --new-password '<choose-a-temporary-password>' --temporary
 ```
 
-### 9.6 Create the `system-users` Group
+In the admin console: **Users** > **Add user** (username and email `superuser@system.local`, first name `Super`, last name `User`), then on the **Attributes** tab add `systemUserId` = `a0000000-0000-0000-0000-000000000001`, and on the **Credentials** tab set a temporary password.
 
-All users created through the application are automatically added to the `system-users` group in Keycloak. The group must exist before the first user can be created.
-
-1. In the Keycloak Admin Console, go to **Groups** > **Create group**.
-2. Set **Name** to `system-users`.
-3. Click **Create**.
-
-**Alternatively, using `kcadm.sh`:**
+Check the attribute was kept. If it is missing, revisit 9.1 step 4:
 
 ```bash
-docker exec keycloak /opt/keycloak/bin/kcadm.sh create groups -r system -s name=system-users
+docker exec keycloak /opt/keycloak/bin/kcadm.sh get users -r system -q username=superuser@system.local | grep -A1 systemUserId
 ```
 
-### 9.7 Configure the UI Environment
+> **Production:** run the same commands on the server, using the Keycloak admin credentials from `.env.prod`. keycloak-manager's own API can't be used for this, because it requires a Bearer token from an existing user.
 
-In the `user-management-ui` repository, create a `.env` file from the provided example:
+### 9.7 Configure the UI environment
 
 ```bash
+cd ~/IdeaProjects/user-management-ui
 cp .env.example .env
 ```
 
-Then open `.env` and fill in the values:
+Then set at least these two values in `.env` (the others default to the local URLs and ports):
 
 ```
-PORT=3000
 SESSION_SECRET=<generate with: openssl rand -base64 32>
-KEYCLOAK_BASE_URL=http://localhost:9000
-KEYCLOAK_REALM=system
-KEYCLOAK_CLIENT_ID=user-management-ui
-KEYCLOAK_CLIENT_SECRET=<paste the client secret from step 9.3>
-APP_BASE_URL=http://localhost:3000
-UMS_BASE_URL=http://localhost:8080
-ACM_BASE_URL=http://localhost:8130
-KM_BASE_URL=http://localhost:8210
+KEYCLOAK_CLIENT_SECRET=<the user-management-ui client secret from 9.4, or printed by the 9.0 script>
 ```
 
 ### 9.8 Set the Keycloak login theme
 
-1. In the Keycloak Admin Console, go to **Realm Settings** → **Themes**
-2. Set Login theme to **gov-uk**
-3. Save
-4. Check:  **Realm Settings** → **Login** → **Email as username** is checked/enabled  
+1. In **Realm settings** > **Themes**, set **Login theme** to **gov-uk**. Save.
+2. In **Realm settings** > **Login**, enable **Email as username**.
+
+The `gov-uk` theme is mounted into the Keycloak container from `user-management-infra/keycloak-theme`.
 
 ### 9.9 Start the UI
 
@@ -345,19 +300,32 @@ cd ~/IdeaProjects/user-management-ui
 npm install
 npm run dev       # development (hot-reload)
 # or
-npm run build && npm start   # production
+npm run build && npm start   # production mode
 ```
 
-The UI will be available at `http://localhost:3000`.
+The UI is available at `http://localhost:3000`. It needs Keycloak running and reachable at `KEYCLOAK_BASE_URL` when it starts: if it exits with `ECONNREFUSED ... 9000`, check `docker compose ps`.
 
-### 10.0 First Login as Superuser
+### 10.0 First login as superuser
 
-1. Open `http://localhost:3000` in a browser.
-2. You will be redirected to the Keycloak login page.
-3. Sign in with `superuser@system.local` and the temporary passphrase obtained in step 9.2.
-4. Keycloak will prompt you to set a permanent password on first login.
-5. After authentication you will be redirected back to the user list.
+1. Open `http://localhost:3000`. You are redirected to the GOV.UK-styled Keycloak sign-in page.
+2. Sign in as `superuser@system.local` with the temporary password from 9.6 (or printed by the 9.0 script).
+3. Keycloak asks you to create a permanent password.
+4. You are redirected back to the **Users** list.
 
-The superuser has all roles and capabilities pre-assigned via the ACM bootstrap migration, so every protected endpoint in UMS and ACM is accessible immediately after login.
+The superuser has every role and capability via the ACM bootstrap migration, so you can now create users (**Create user**) and assign roles. As a check that everything is wired up, create a test user: it should appear in the list, and in Keycloak under **Users** with a `systemUserId` attribute.
 
-To logout: http://localhost:3000/auth/logout 
+To log out: `http://localhost:3000/auth/logout`
+
+## 11. Troubleshooting (local development)
+
+| Symptom | Cause and fix |
+|---|---|
+| A container exits with code `137` | The Docker VM ran out of memory. Give it at least 4 GB (`colima stop && colima start --cpu 4 --memory 6`). |
+| `docker logs km`: `protocol mapper ... 404 Not Found` | The `system` realm doesn't exist yet: do Section 9, then `docker restart km`. |
+| `docker logs km`: `401 Unauthorized` | The `system-manager-service` secret doesn't match keycloak-manager's (9.2 step 3), or the `kc-admin-api` scope is missing (9.2 step 5). |
+| `docker logs km`: `403 Forbidden` | The service account is missing **manage-clients** (9.2 step 4). |
+| Logged in, but every page returns 401/403 | The token has no `systemUserId` claim: check the 9.5 mapper, and that the user still has the attribute (9.1 step 4, 9.6). |
+| The realm disappeared | The local Keycloak container was recreated (6.2): re-run `scripts/setup-local-keycloak.sh` and `docker restart km`. |
+| UMS build: `Could not find artifact com.example:security-library` | Install the library first (6.4). |
+| `docker build` fails at `COPY --from=security-library` | Pass the build context (6.6) and make sure `docker buildx version` works. |
+| `docker logs km` shows `No two words should be the same` | Harmless: the password generator retrying, logged at ERROR level. |
